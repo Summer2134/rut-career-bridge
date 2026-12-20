@@ -102,8 +102,11 @@ async function send(action, d = {}) {
       scrollTo(0, 0);
       if (action !== "login") pending();
     } else {
-      if (action === "logout") go("jobs");
-      else render();
+      if (action === "logout") {
+        saved = [];
+        localStorage.removeItem("favorites");
+        go("jobs");
+      } else render();
       if (action === "apply") toast("Отклик отправлен");
       if (action === "upload") toast("Выписка загружена");
     }
@@ -128,6 +131,12 @@ function form(title, action, html, submit) {
     e.preventDefault();
     let f = e.target;
     let d = Object.fromEntries(new FormData(f));
+    if (action === "login" && d.login.trim().toLowerCase() === "admin") {
+      history.pushState(null, "", "#admin");
+      adminKey = new FormData(f);
+      admin();
+      return;
+    }
     if (Object.values(d).some((x) => typeof x === "string" && !x.trim()))
       return ($(".err").textContent = "Заполните все поля");
     f.querySelector(".blue:last-child").disabled = true;
@@ -136,14 +145,31 @@ function form(title, action, html, submit) {
     });
   };
 }
-function auth() {
-  if (!data.signed)
-    return popup(
-      `<h2>Вход и регистрация</h2><div class="stack"><p>Войдите через ChatGPT. При первом входе выберите роль и заполните профиль РУТ МИИТ.</p><a target="_top" class="pill blue" href="${links.login}">Продолжить с ChatGPT</a>${btn("Администратор", "go('admin')")}</div>`,
-    );
+function auth(reg = false) {
   if (me) return go("account");
+  const credentials =
+    field(
+      "Логин",
+      "login",
+      "text",
+      'autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" placeholder="Например, ivan_23"',
+    ) +
+    field(
+      "Пароль",
+      "password",
+      "password",
+      `autocomplete="${reg ? "new-password" : "current-password"}" minlength="8" placeholder="От 8 символов"`,
+    );
+  if (!reg) {
+    form("Вход", "login", credentials, "Войти");
+    $("#body").insertAdjacentHTML(
+      "beforeend",
+      `<div class="auth-links">${btn("Создать аккаунт", "auth(true)", "flat")}${btn("Администратор", "go('admin')", "flat")}</div>${links.login ? '<a class="previous" target="_top" href="' + links.login + '">Войти в старый профиль через ChatGPT</a>' : ""}`,
+    );
+    return;
+  }
   form(
-    "Создание профиля",
+    "Регистрация",
     "register",
     `<label>Ваша роль<select name="role" onchange="updateRole(this.value)">${Object.entries(
       roles,
@@ -151,8 +177,12 @@ function auth() {
       .map(([v, t]) => `<option value="${v}">${t}</option>`)
       .join(
         "",
-      )}</select></label>${field("Имя и фамилия", "name")}${field('<span id="infoLabel">Направление и курс</span>', "info")}<small>После одобрения имя и сведения профиля могут стать публичными. Почта передаётся работодателю только при отклике. Регистрация не подтверждает связь с университетом.</small><label style="display:block"><input required type="checkbox" name="consent" style="width:auto"> Согласен на публикацию профиля и рекомендаций</label>`,
-    "Создать профиль",
+      )}</select></label>${field("Имя и фамилия", "name")}${field('<span id="infoLabel">Направление и курс</span>', "info")}${credentials}<small>После одобрения имя и сведения профиля могут стать публичными. Почта передаётся работодателю только при отклике. Регистрация не подтверждает связь с университетом.</small><label style="display:block"><input required type="checkbox" name="consent" style="width:auto"> Согласен на публикацию профиля и рекомендаций</label>`,
+    "Зарегистрироваться",
+  );
+  $("#body").insertAdjacentHTML(
+    "beforeend",
+    btn("Уже есть аккаунт? Войти", "auth()", "flat"),
   );
 }
 function updateRole(r) {
@@ -212,7 +242,7 @@ function applyJob(id) {
   form(
     "Отклик на вакансию",
     "apply",
-    `<input type="hidden" name="job" value="${id}"><label>Сопроводительное письмо<textarea required name="text" maxlength="3000"></textarea></label><small>Работодатель увидит ваш профиль и почту. Выписка останется приватной.</small>`,
+    `<input type="hidden" name="job" value="${id}">${field("Почта для ответа", "email", "email", 'autocomplete="email"')}<label>Сопроводительное письмо<textarea required name="text" maxlength="3000"></textarea></label><small>Работодатель увидит ваш профиль и почту. Выписка останется приватной.</small>`,
     "Отправить отклик",
   );
 }
@@ -237,7 +267,7 @@ function listing() {
   $("#count").textContent = a.length;
   $("#results").innerHTML =
     a.map(card).join("") ||
-    `<div class="empty">${!jobs.length && page() === "jobs" ? `<h3>Здесь появятся первые вакансии</h3><p>После проверки предложения работодателей станут доступны студентам.</p>${!me ? btn("Зарегистрироваться", "auth()", "blue") : me.role === "employer" ? btn("Разместить вакансию", "publish()", "blue") : ""}` : "Ничего не найдено<br>" + btn("Все вакансии", "resetList()")}</div>`;
+    `<div class="empty">${!jobs.length && page() === "jobs" ? `<h3>Здесь появятся первые вакансии</h3><p>После проверки предложения работодателей станут доступны студентам.</p>${!me ? btn("Зарегистрироваться", "auth(true)", "blue") : me.role === "employer" ? btn("Разместить вакансию", "publish()", "blue") : ""}` : "Ничего не найдено<br>" + btn("Все вакансии", "resetList()")}</div>`;
 }
 function resetList() {
   q = type = format = exp = sort = "";
@@ -375,15 +405,14 @@ function render() {
   $("#actions").innerHTML =
     `<button class="icon ${p === "saved" ? "saved" : ""}" aria-label="Избранное" onclick="go('saved')">${icon("bookmark")}</button>` +
     btn(
-      icon("user-round") +
-        (me ? "Кабинет" : data.signed ? "Создать профиль" : "Войти"),
+      icon("user-round") + (me ? "Кабинет" : "Войти"),
       me ? "go('account')" : "auth()",
       "blue",
     );
   if (!me && !data.signed)
     $("#actions").insertAdjacentHTML(
       "afterbegin",
-      btn("Регистрация", "auth()", "signup"),
+      btn("Регистрация", "auth(true)", "signup"),
     );
   if (!me && data.signed)
     $("#actions").insertAdjacentHTML(
@@ -408,21 +437,30 @@ window.onhashchange = () => {
 main.onkeydown = (e) => {
   if (e.key === "Enter" && e.target.matches("article")) e.target.click();
 };
-request()
+const legacy = new URLSearchParams(location.search).has("legacy");
+request(legacy ? "legacy" : "state")
   .then(() => {
     render();
-    if (new URLSearchParams(location.search).has("profile")) {
+    if (legacy) {
       history.replaceState(null, "", "/");
-      auth();
+      go("account");
     }
   })
   .catch((e) => {
+    if (legacy) {
+      history.replaceState(null, "", "/");
+      request().then(() => {
+        render();
+        toast(e.message);
+      });
+      return;
+    }
     main.innerHTML =
       '<div class="empty">Не удалось загрузить сайт. <button onclick="location.reload()">Повторить</button></div>';
     toast(e.message);
   });
 function signOut() {
-  window.top.location.href = links.logout;
+  send("logout");
 }
 let adminKey = null;
 async function admin(extra = {}) {

@@ -8,6 +8,13 @@
       "when": 1797768369760,
       "tag": "0000_steady_puff_adder",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797769776708,
+      "tag": "0001_curved_kulan_gath",
+      "breakpoints": true
     }
   ]
 }

@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import sqlite3
+import unicodedata
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -58,6 +59,12 @@ def init_db():
         text text, unique(job,student)
     );
     """)
+    if "contact" not in {r[1] for r in db().execute("pragma table_info(applications)")}:
+        db().execute("alter table applications add column contact text")
+    if "login" not in {r[1] for r in db().execute("pragma table_info(users)")}:
+        db().execute("alter table users add column login text")
+    db().execute("create unique index if not exists user_login on users(login)")
+    db().commit()
 
 
 with app.app_context():
@@ -113,7 +120,7 @@ def state():
     if u and u["status"] == "approved":
         criteria = "p.owner=?" if u["role"] == "employer" else "a.student=?"
         apps = rows(
-            f"""select a.*,p.title,s.name,s.email from applications a
+            f"""select a.*,p.title,s.name,coalesce(a.contact,s.email) as email from applications a
                      join posts p on p.id=a.job join users s on s.id=a.student
                      where {criteria} order by a.id desc""",
             uid,
@@ -193,9 +200,7 @@ def api(action):
     except ValueError as exc:
         return {"error": str(exc)}, 400
     except sqlite3.IntegrityError:
-        return {
-            "error": "Такая почта уже зарегистрирована или отклик уже отправлен"
-        }, 409
+        return {"error": "Этот логин уже занят или отклик уже отправлен"}, 409
 
 
 def change(action):
@@ -206,32 +211,40 @@ def change(action):
         session.clear()
         return
     if action in ("register", "login"):
-        email = field("email").lower()
-        password = field("password", 160, 10)
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-            raise ValueError("Проверьте адрес почты")
+        login = unicodedata.normalize("NFC", field("login")).lower()
+        password = field("password", 160, 8)
+        if len(password.strip()) < 8:
+            raise ValueError("Пароль должен содержать минимум 8 символов")
         if action == "register":
+            if not re.fullmatch(r"[а-яёa-z0-9_.-]{3,32}", login) or login == "admin":
+                raise ValueError(
+                    "Выберите логин из 3–32 букв, цифр, точек, дефисов или подчёркиваний. Логин admin зарезервирован."
+                )
             role = field("role")
             if role not in ("student", "teacher", "employer") or not field("consent"):
                 raise ValueError("Проверьте роль и согласие")
             uid = (
                 db()
                 .execute(
-                    "insert into users(role,name,info,email,password) values(?,?,?,?,?)",
+                    "insert into users(role,name,info,login,password) values(?,?,?,?,?)",
                     (
                         role,
                         field("name"),
                         field("info"),
-                        email,
+                        login,
                         generate_password_hash(password),
                     ),
                 )
                 .lastrowid
             )
         else:
-            row = one("select id,password from users where email=?", email)
+            row = one(
+                "select id,password from users where login=? or (login is null and email=?)",
+                login,
+                login,
+            )
             if not row or not check_password_hash(row["password"], password):
-                raise ValueError("Неверная почта или пароль")
+                raise ValueError("Неверный логин или пароль")
             uid = row["id"]
         session.clear()
         session["id"] = uid
@@ -284,9 +297,12 @@ def change(action):
             job,
         ):
             raise ValueError("Вакансия недоступна")
+        email = field("email")
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise ValueError("Проверьте почту для ответа")
         db().execute(
-            "insert into applications(job,student,text) values(?,?,?)",
-            (job, uid, field("text", 3000)),
+            "insert into applications(job,student,text,contact) values(?,?,?,?)",
+            (job, uid, field("text", 3000), email),
         )
     else:
         raise ValueError("Действие недоступно для вашей роли")

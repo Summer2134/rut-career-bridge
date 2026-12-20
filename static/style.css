@@ -748,3 +748,5 @@ textarea {
 .gate{max-width:440px;margin:9vh auto}.columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}.empty p{color:var(--muted);margin:10px auto;max-width:520px}.empty{background:white;border:1px dashed #c5d0e6;border-radius:20px;padding:35px 20px}.signup{color:var(--blue)}
 @media(max-width:1000px){.signup{display:none}.columns{grid-template-columns:1fr}}
 @media(max-width:410px){#actions button{padding:7px}.brand{font-size:13px}.brand svg{width:26px}}
+.auth-links{display:flex;justify-content:space-between;flex-wrap:wrap;margin-top:12px;gap:6px}.auth-links .flat:first-child,.flat:hover{color:var(--blue)}.previous{display:block;color:var(--muted);font-size:13px;font-weight:500;margin-top:12px;text-align:center}.previous:hover{text-decoration:underline}
+#editor label select{width:100%;max-width:100%}#editor label{gap:4px}#editor{gap:12px}#editor input:not([type=checkbox]){padding:10px 12px}

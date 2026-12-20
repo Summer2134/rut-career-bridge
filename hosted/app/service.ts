@@ -1,3 +1,4 @@
+import { random, derive, digest, matches } from "./credentials.ts";
 type Identity = { userId: string; email: string } | null;
 type User = {
   id: number;
@@ -45,22 +46,41 @@ export async function serve(
       requireValue(Number.isSafeInteger(n) && n > 0);
       return n;
     }
+    async function limit(key: string, max: number) {
+      const time = Math.floor(Date.now() / 1000);
+      await sql("DELETE FROM throttle WHERE expires<=?", time).run();
+      const row = await sql(
+        "INSERT INTO throttle(key,count,expires) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=count+1 RETURNING count",
+        key,
+        time + 600,
+      ).first<{ count: number }>();
+      requireValue(
+        row && row.count <= max,
+        "Слишком много попыток. Попробуйте через 10 минут.",
+      );
+    }
     if (action === "admin") {
-      const digest = env.ADMIN_DIGEST;
+      const adminDigest = env.ADMIN_DIGEST;
       const bytes = new TextEncoder().encode(
         val("login") + ":" + val("password"),
       );
       const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
       if (
-        !digest ||
-        digest.length !== 64 ||
+        !adminDigest ||
+        adminDigest.length !== 64 ||
         hash.reduce(
           (diff, b, i) =>
-            diff | (b ^ parseInt(digest.slice(2 * i, 2 * i + 2), 16)),
+            diff | (b ^ parseInt(adminDigest.slice(2 * i, 2 * i + 2), 16)),
           0,
         ) !== 0
-      )
+      ) {
+        await limit(
+          "admin:" +
+            (await digest(req.headers.get("cf-connecting-ip") || "unknown")),
+          15,
+        );
         return json({ error: "Неверный логин или пароль" }, 403);
+      }
       if (d.has("decision")) {
         const table = val("table"),
           status = val("decision");
@@ -83,14 +103,112 @@ export async function serve(
         ),
       });
     }
-    const current = () =>
-      identity
+    const now = Math.floor(Date.now() / 1000);
+    const raw = req.headers
+      .get("cookie")
+      ?.match(/(?:^|;\s*)rut_sid=([a-f0-9]{64})(?:;|$)/)?.[1];
+    const token = raw ? await digest(raw) : null;
+    const cookie = (v: string, age: number) =>
+      "rut_sid=" +
+      v +
+      "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" +
+      age +
+      (new URL(req.url).protocol === "https:" ? "; Secure" : "");
+    let setCookie = "";
+    const current = async () =>
+      token
         ? sql(
-            "SELECT id,name,role,info,status,file FROM users WHERE identity=?",
-            identity.userId,
+            "SELECT u.id,u.name,u.role,u.info,u.status,u.file FROM users u JOIN sessions s ON u.id=s.uid WHERE s.token=? AND s.expires>?",
+            token,
+            now,
           ).first<User>()
         : null;
     let u = await current();
+    if (action === "register" || action === "login" || action === "legacy") {
+      const ip = req.headers.get("cf-connecting-ip");
+      if (ip) await limit("ip:" + (await digest(ip)), 60);
+      let uid: number;
+      if (action === "legacy") {
+        const old =
+          identity &&
+          (await sql(
+            "SELECT id FROM users WHERE identity=? AND login IS NULL",
+            identity.userId,
+          ).first<{ id: number }>());
+        if (!old)
+          throw new Problem(
+            "Старый профиль не найден. Зарегистрируйтесь по логину и паролю.",
+          );
+        uid = old.id;
+      } else {
+        const login = val("login", 32, 3).normalize("NFC").toLowerCase();
+        requireValue(
+          /^[а-яёa-z0-9_.-]{3,32}$/.test(login) && login !== "admin",
+          "Введите логин из 3–32 букв, цифр, точек, дефисов или подчёркиваний. Логин admin зарезервирован.",
+        );
+        const password = d.get("password");
+        if (
+          typeof password !== "string" ||
+          password.length > 160 ||
+          password.trim().length < 8
+        )
+          throw new Problem("Введите пароль от 8 до 160 символов");
+        if (action === "register") {
+          const role = val("role");
+          requireValue(
+            ["teacher", "employer", "student"].includes(role) &&
+              d.get("consent") === "on",
+            "Выберите роль и подтвердите согласие",
+          );
+          const salt = random();
+          const created = await sql(
+            "INSERT OR IGNORE INTO users(identity,login,salt,verifier,name,role,info,status) VALUES(?,?,?,?,?,?,?,'pending') RETURNING id",
+            "local:" + random(),
+            login,
+            salt,
+            await derive(password, salt),
+            val("name"),
+            role,
+            val("info"),
+          ).first<{ id: number }>();
+          if (!created)
+            throw new Problem("Логин занят. Выберите другой или войдите.");
+          uid = created.id;
+        } else {
+          await limit("account:" + (await digest(login)), 12);
+          const account = await sql(
+            "SELECT id,salt,verifier FROM users WHERE login=?",
+            login,
+          ).first<{ id: number; salt: string; verifier: string }>();
+          const check = await derive(password, account?.salt || random());
+          if (!account || !matches(check, account.verifier))
+            throw new Problem("Неверный логин или пароль");
+          uid = account.id;
+        }
+      }
+      const secret = random(),
+        ttl = 7 * 86400;
+      await sql(
+        "DELETE FROM sessions WHERE expires<=? OR token=?",
+        now,
+        token || "",
+      ).run();
+      await sql(
+        "INSERT INTO sessions(token,uid,expires) VALUES (?,?,?)",
+        await digest(secret),
+        uid,
+        now + ttl,
+      ).run();
+      setCookie = cookie(secret, ttl);
+      u = await sql(
+        "SELECT id,name,role,info,status,file FROM users WHERE id=?",
+        uid,
+      ).first<User>();
+    } else if (action === "logout") {
+      if (token) await sql("DELETE FROM sessions WHERE token=?", token).run();
+      setCookie = cookie("", 0);
+      u = null;
+    }
     if (action === "transcript") {
       if (!u || !u.file || u.role !== "student")
         return new Response(null, { status: 404 });
@@ -106,22 +224,9 @@ export async function serve(
           })
         : new Response(null, { status: 404 });
     }
-    if (action === "register") {
-      requireValue(
-        identity && !u && d.get("consent") === "on",
-        "Войдите в аккаунт или обновите страницу",
-      );
-      const role = val("role");
-      requireValue(["teacher", "employer", "student"].includes(role));
-      await sql(
-        "INSERT INTO users(identity,name,role,info,status) VALUES(?,?,?,?,'pending')",
-        identity!.userId,
-        val("name"),
-        role,
-        val("info"),
-      ).run();
-      u = await current();
-    } else if (action !== "state") {
+    if (
+      !["register", "login", "state", "legacy", "logout"].includes(action || "")
+    ) {
       if (!u) throw new Problem("Сначала создайте профиль");
       if (action === "upload" || action === "delete") {
         requireValue(u.role === "student");
@@ -184,10 +289,15 @@ export async function serve(
             val("text", 4000, 15),
           ).run();
         } else if (action === "apply" && u.role === "student") {
+          const email = val("email");
+          requireValue(
+            /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email),
+            "Проверьте почту для ответа",
+          );
           const result = await sql(
             "INSERT OR IGNORE INTO applications(job,student,email,text) SELECT p.id,?,?,? FROM posts p JOIN users u ON p.owner=u.id WHERE p.id=? AND p.title IS NOT NULL AND p.status='approved' AND u.status='approved'",
             u.id,
-            identity!.email,
+            email,
             val("text", 3000),
             id("job"),
           ).run();
@@ -225,15 +335,17 @@ export async function serve(
           )
         : [],
     ]);
-    return json({
-      signed: !!identity,
-      me: u,
+    const response = json({
+      signed: !!u,
+      me: u ?? null,
       students,
       jobs,
       reviews,
       mine,
       apps,
     });
+    if (setCookie) response.headers.set("Set-Cookie", setCookie);
+    return response;
   } catch (e) {
     if (e instanceof Problem) return json({ error: e.message }, 400);
     console.error("Request failed", e instanceof Error ? e.name : "failure");

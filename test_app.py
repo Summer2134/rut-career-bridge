@@ -33,7 +33,7 @@ class TestBridge(unittest.TestCase):
             name=role,
             info="РУТ",
             consent="on",
-            email=role + "@example.org",
+            login=role,
             password="Test-password",
         )
         self.assertEqual(r.json["me"]["status"], "pending")
@@ -48,15 +48,13 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(c.post("/api/logout").status_code, 403)
         self.assertIsNone(api(c, "logout").json["me"])
         self.assertEqual(
-            api(
-                c, "login", email="student@example.org", password="bad-password"
-            ).status_code,
+            api(c, "login", login="STUDENT", password="bad-password").status_code,
             400,
         )
         self.assertEqual(
-            api(c, "login", email="student@example.org", password="Test-password").json[
-                "me"
-            ]["role"],
+            api(c, "login", login="STUDENT", password="Test-password").json["me"][
+                "role"
+            ],
             "student",
         )
 
@@ -72,7 +70,7 @@ class TestBridge(unittest.TestCase):
             name="Другой",
             info="Тест",
             consent="on",
-            email="other@example.org",
+            login="other",
             password="Test-password",
         )
         self.approve("users", 4)
@@ -94,15 +92,24 @@ class TestBridge(unittest.TestCase):
         )
         self.assertFalse(api(self.guest, "state").json["jobs"])
         self.assertFalse(api(self.guest, "state").json["reviews"])
-        self.assertEqual(api(s, "apply", job=2, text=text).status_code, 400)
+        self.assertEqual(
+            api(s, "apply", job=2, text=text, email="student@example.org").status_code,
+            400,
+        )
         self.approve("posts", 1)
         self.approve("posts", 2)
         r = api(self.guest, "state").json
         self.assertEqual(r["reviews"][0]["author"], "teacher")
         self.assertEqual(r["jobs"][0]["title"], "Инженер")
         self.assertNotIn("email", r["students"][0])
-        self.assertEqual(api(s, "apply", job=2, text=text).status_code, 200)
-        self.assertEqual(api(s, "apply", job=2, text=text).status_code, 409)
+        self.assertEqual(
+            api(s, "apply", job=2, text=text, email="student@example.org").status_code,
+            200,
+        )
+        self.assertEqual(
+            api(s, "apply", job=2, text=text, email="student@example.org").status_code,
+            409,
+        )
         self.assertEqual(
             api(e, "state").json["apps"][0]["email"], "student@example.org"
         )

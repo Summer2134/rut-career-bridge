@@ -1,3 +1,64 @@
+const examples = [
+  [
+    "РЖД",
+    "Инженер-проектировщик",
+    "от 85 000 ₽",
+    "Полный день",
+    "Офис",
+    "Помогайте проектировать железнодорожные станции, готовьте чертежи в AutoCAD и сверяйте документацию вместе с ведущим инженером.",
+  ],
+  [
+    "Яндекс",
+    "Стажёр-аналитик данных",
+    "от 75 000 ₽",
+    "Стажировка",
+    "Гибрид",
+    "Анализируйте маршруты городского транспорта. Пригодятся SQL, Python и умение понятно объяснять результаты исследования.",
+  ],
+  [
+    "Московский транспорт",
+    "Специалист по логистике",
+    "90 000 – 120 000 ₽",
+    "Полный день",
+    "Офис",
+    "Координируйте движение наземного транспорта, анализируйте загрузку линий и предлагайте изменения расписания.",
+  ],
+  [
+    "Сбер",
+    "Frontend-разработчик",
+    "от 110 000 ₽",
+    "Полный день",
+    "Удалённо",
+    "Разрабатывайте интерфейсы внутренних сервисов на TypeScript и React. Приложите примеры работ.",
+  ],
+  [
+    "Т-Банк",
+    "Стажёр в отдел маркетинга",
+    "от 60 000 ₽",
+    "Стажировка",
+    "Удалённо",
+    "Исследуйте аудиторию, готовьте отчёты и запускайте кампании для студентов вместе с наставником.",
+  ],
+  [
+    "Аэрофлот",
+    "Ассистент диспетчера",
+    "от 65 000 ₽",
+    "Частичная занятость",
+    "Гибрид",
+    "Помогайте с планированием рейсов и обработкой оперативных данных. Нужны внимательность и уверенное владение Excel.",
+  ],
+].map(([company, title, salary, type, format, text], n) => ({
+  id: -n - 1,
+  company,
+  title,
+  salary,
+  type,
+  format,
+  text,
+  city: "Москва",
+  exp: [0, 0, 1, 1, 0, 0][n] ? "От 1 года" : "Без опыта",
+  sample: true,
+}));
 const $ = (q) => document.querySelector(q),
   modal = $("dialog"),
   main = $("main"),
@@ -88,7 +149,7 @@ async function request(action = "state", d = {}) {
     data = await r.json();
   }
   me = data.me;
-  jobs = data.jobs;
+  jobs = [...data.jobs, ...examples];
   students = data.students;
   reviews = data.reviews;
 }
@@ -228,14 +289,14 @@ const mark = (id) =>
 const company = (j) =>
   `<div class="company"><span class="logo l${j.sample ? -j.id : 0}">${j.sample ? ["ржд", "Я", "М", "С", "Т", "А"][-j.id - 1] : esc(j.company[0])}</span>${esc(j.company)}</div>`;
 const tags = (j) =>
-  `<div class="meta">${icon("map-pin")}${esc(j.city)} · ${esc(j.format)}</div><div class="tags"><span class="${j.type === types[0] ? "intern" : ""}">${esc(j.type)}</span><span>${esc(j.exp)}</span></div>`;
+  `<div class="meta">${icon("map-pin")}${esc(j.city)} · ${esc(j.format)}</div><div class="tags"><span class="${j.type === types[0] ? "intern" : ""}">${esc(j.type)}</span><span>${esc(j.exp)}</span>${j.sample ? '<span style="background:#fff2df;color:#874715">Пример</span>' : ''}</div>`;
 function card(j, n) {
   return `<article class="card click" style="--n:${Math.min(n, 6)}" tabindex="0" onclick="detail(${j.id})"><div class="row">${company(j)}${mark(j.id)}</div><h3>${esc(j.title)}</h3><div class="salary">${esc(j.salary)}</div>${tags(j)}</article>`;
 }
 function detail(id) {
   const j = jobs.find((x) => x.id === id);
   popup(
-    `${company(j)}<div class="stack"><h2>${esc(j.title)}</h2><div class="salary">${esc(j.salary)}</div>${tags(j)}<p>${esc(j.text)}</p>${j.sample ? "<small>Демо-вакансия. Отклик не отправляется компании.</small>" : ""}${!me ? btn("Войти для отклика", "auth()", "blue") : me.role !== "student" ? "<small>Отклики доступны студентам</small>" : data.apps.some((a) => +a.job === id) ? "Вы уже откликнулись" : me.status !== "approved" ? "Профиль на проверке" : btn("Откликнуться", "applyJob(" + id + ")", "blue")}</div>`,
+    `${company(j)}<div class="stack"><h2>${esc(j.title)}</h2><div class="salary">${esc(j.salary)}</div>${tags(j)}<p>${esc(j.text)}</p>${j.sample ? "<small>Учебный пример. Компания не размещала эту вакансию на сайте, отклики недоступны.</small>" : !me ? btn("Войти для отклика", "auth()", "blue") : me.role !== "student" ? "<small>Отклики доступны студентам</small>" : data.apps.some((a) => +a.job === id) ? "Вы уже откликнулись" : me.status !== "approved" ? "Профиль на проверке" : btn("Откликнуться", "applyJob(" + id + ")", "blue")}</div>`,
   );
 }
 function applyJob(id) {
@@ -267,7 +328,7 @@ function listing() {
   $("#count").textContent = a.length;
   $("#results").innerHTML =
     a.map(card).join("") ||
-    `<div class="empty">${!jobs.length && page() === "jobs" ? `<h3>Здесь появятся первые вакансии</h3><p>После проверки предложения работодателей станут доступны студентам.</p>${!me ? btn("Зарегистрироваться", "auth(true)", "blue") : me.role === "employer" ? btn("Разместить вакансию", "publish()", "blue") : ""}` : "Ничего не найдено<br>" + btn("Все вакансии", "resetList()")}</div>`;
+    `<div class="empty">Ничего не найдено<br>${btn("Все вакансии", "resetList()")}</div>`;
 }
 function resetList() {
   q = type = format = exp = sort = "";
